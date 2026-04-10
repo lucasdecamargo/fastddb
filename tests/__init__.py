@@ -1,0 +1,1 @@
+"""FastDDB test suite."""

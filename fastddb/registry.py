@@ -1,0 +1,167 @@
+"""Process-wide registry of Pydantic model → DynamoDB binding mappings.
+
+The registry is the single source of truth for binding metadata. Every
+runtime operation — Repository reads/writes, condition compilation,
+transaction bookkeeping, key composition — resolves a model class to its
+binding by consulting the registry.
+
+Population
+----------
+The registry is populated at import time via the decorator API in
+`fastddb.decorators` (`@fastddb.Object`, `@fastddb.Attribute`) or the
+bound-handle factories (`fastddb.bind_object`, `fastddb.bind_attribute`).
+Both routes call the same `register_*` methods internally.
+
+A module-level default singleton (`registry`) is used by the public API.
+Tests and multi-tenant applications can instantiate their own `Registry`
+and pass it explicitly to decorators and repositories that accept a
+`registry=` keyword argument.
+
+Lifecycle
+---------
+Registration is expected to happen during application bootstrap. Once the
+application has finished wiring up models, calling `Registry.lock()`
+freezes the registry against further mutation so that late imports with
+unregistered models fail loudly rather than silently.
+"""
+
+from __future__ import annotations
+
+from typing import Iterator
+
+from pydantic import BaseModel
+
+from ._types import M
+from .bindings import AttributeBinding, Binding, ObjectBinding
+
+
+class Registry:
+    """Holds the mapping between Pydantic models and their DynamoDB bindings.
+
+    Instances are rarely created directly by end users; the module-level
+    `registry` singleton is the default for the decorator API. Custom
+    registries exist mainly to support test isolation (a fresh registry
+    per test) and multi-tenant scenarios (different tenants with different
+    binding sets).
+    """
+
+    def register_object(self, binding: ObjectBinding[M]) -> None:
+        """Insert an `ObjectBinding` into the registry.
+
+        Raises:
+            DuplicateBindingError: if `binding.model` is already registered.
+            InvalidKeyTemplateError: if a template segment references an
+                unknown field or uses an unsupported type.
+            RegistryLockedError: if the registry has been locked.
+        """
+        ...
+
+    def register_attribute(
+        self,
+        binding: AttributeBinding[M, BaseModel],
+    ) -> None:
+        """Insert an `AttributeBinding` into the registry.
+
+        The parent declared by `binding.parent` must already be registered
+        at the moment of this call — forward references are not supported.
+        This constraint keeps the parent chain traversable immediately and
+        catches import-order bugs at bind time.
+
+        Raises:
+            DuplicateBindingError: if `binding.model` is already registered.
+            InvalidParentError: if `binding.parent` has no registered binding.
+            InvalidKeyTemplateError: if a template segment references an
+                unknown field.
+            RegistryLockedError: if the registry has been locked.
+        """
+        ...
+
+    # ------------------------------------------------------------------
+    # Lookups
+    # ------------------------------------------------------------------
+
+    def get(self, model: type[M]) -> Binding:
+        """Return the binding registered for `model`.
+
+        Raises:
+            MissingBindingError: if `model` has no binding.
+        """
+        ...
+
+    def get_object(self, model: type[M]) -> ObjectBinding[M]:
+        """Return an `ObjectBinding` for `model`, narrowed by type.
+
+        Raises:
+            MissingBindingError: if `model` has no binding.
+            BindingError: if `model` is registered as an Attribute, not an Object.
+        """
+        ...
+
+    def get_attribute(
+        self,
+        model: type[M],
+    ) -> AttributeBinding[M, BaseModel]:
+        """Return an `AttributeBinding` for `model`, narrowed by type.
+
+        Raises:
+            MissingBindingError: if `model` has no binding.
+            BindingError: if `model` is registered as an Object, not an Attribute.
+        """
+        ...
+
+    def parent_chain(self, model: type[BaseModel]) -> list[Binding]:
+        """Walk the parent chain from the root Object down to `model`.
+
+        Returns a list beginning with the root `ObjectBinding` and ending
+        with `model`'s own binding. For a root Object the returned list
+        has a single element. Used by key composition to concatenate SK
+        templates in order.
+
+        Raises:
+            MissingBindingError: if `model` has no binding.
+        """
+        ...
+
+    def children_of(
+        self,
+        parent: type[BaseModel],
+    ) -> list[AttributeBinding[BaseModel, BaseModel]]:
+        """Return every `AttributeBinding` whose immediate parent is `parent`.
+
+        Used by `Repository.load()` to know which child types to
+        deserialise from a partition Query's results. The list is ordered
+        by registration time for determinism.
+        """
+        ...
+
+    def iter_all(self) -> Iterator[Binding]:
+        """Iterate over every registered binding in registration order."""
+        ...
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    def lock(self) -> None:
+        """Freeze the registry against further mutation.
+
+        After `lock()`, any subsequent `register_object` or
+        `register_attribute` call raises `RegistryLockedError`. Intended
+        for production entry points to catch late-import registrations
+        that would otherwise silently succeed.
+        """
+        ...
+
+    @property
+    def locked(self) -> bool:
+        """Whether the registry is currently locked against mutation."""
+        ...
+
+
+registry: Registry
+"""Module-level default registry, used by the public decorator API.
+
+Applications that need isolation (tests, multi-tenant services) should
+construct their own `Registry` instance and pass it explicitly rather
+than relying on this singleton.
+"""

@@ -1,0 +1,25 @@
+[project]
+name = "fastddb"
+version = "0.1.0"
+description = "A Pydantic-Based DynamoDB Framework for Python"
+authors = [
+    { name = "Lucas de Camargo", email = "lucas_camargo@hotmail.com.br" },
+]
+license = { text = "Apache-2.0 license" }
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["pydantic (>=2.12.5,<3.0.0)", "boto3 (>=1.42.87,<2.0.0)"]
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[essential] (>=1.42.87,<2.0.0)",
+    "isort (>=8.0.1,<9.0.0)",
+    "black (>=26.3.1,<27.0.0)",
+    "pytest (>=7.4.0,<8.0.0)",
+    "pytest-asyncio (>=0.21.0,<1.0.0)",
+]
+
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
