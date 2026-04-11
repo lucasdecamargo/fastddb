@@ -153,10 +153,19 @@ class Repository:
             pk_value = resolve_pk(instance)
             sk_value = resolve_sk(instance)
 
-        binding = self._registry.get_object(model)
+        from .bindings import ObjectBinding
+
+        # Resolve the table from the root ObjectBinding; Attributes inherit it.
+        current = model
+        while True:
+            b = self._registry.get(current)
+            if isinstance(b, ObjectBinding):
+                root_binding = b
+                break
+            current = b.parent  # type: ignore[union-attr]
 
         response = self._client.get_item(
-            TableName=binding.table,
+            TableName=root_binding.table,
             Key={
                 "pk": {"S": pk_value},
                 "sk": {"S": sk_value},
@@ -350,31 +359,102 @@ class Repository:
             TransactionFailedError: if the upgraded transaction fails
                 for another reason.
         """
-        from .keys import resolve_pk, resolve_sk
+        from botocore.exceptions import ClientError
+
+        from .bindings import AttributeBinding, ObjectBinding
+        from .errors import ParentNotFoundError, TransactionFailedError
+        from .keys import default_pk_formatter, default_sk_formatter, resolve_pk, resolve_sk
+        from .meta import Meta
         from .serializer import serialize
 
-        # Get the binding for the object's class
-        binding = self._registry.get_object(type(obj))
+        binding = self._registry.get(type(obj))
 
-        # Resolve PK and SK
         pk_value = resolve_pk(obj)
         sk_value = resolve_sk(obj)
 
-        # Serialize the object to a dict
         item_dict = obj.model_dump(mode="json")
-
-        # Add PK and SK to the item
         item_dict["pk"] = pk_value
         item_dict["sk"] = sk_value
-
-        # Serialize to DynamoDB format
         serialized_item = serialize(item_dict)
 
-        # Put the item
-        self._client.put_item(
-            TableName=binding.table,
-            Item=serialized_item,
-        )
+        # Walk up to root ObjectBinding to get the table name.
+        current = type(obj)
+        while True:
+            b = self._registry.get(current)
+            if isinstance(b, ObjectBinding):
+                root_binding = b
+                break
+            current = b.parent  # type: ignore[union-attr]
+
+        # For AttributeBinding with parent-check enabled, use TransactWriteItems.
+        if isinstance(binding, AttributeBinding) and not binding.skip_parent_check:
+            # Compute parent's PK and SK from the child instance's fields.
+            parent_chain = self._registry.parent_chain(binding.parent)
+            parent_root = parent_chain[0]
+            assert isinstance(parent_root, ObjectBinding)
+
+            pk_fmt = parent_root.pk_formatter or default_pk_formatter
+            sk_fmt = parent_root.sk_formatter or default_sk_formatter
+
+            parent_pk_segments: list[str] = []
+            for seg in parent_root.pk:
+                if seg == Meta.OBJECT_CLASS:
+                    continue
+                elif isinstance(seg, str):
+                    parent_pk_segments.append(str(getattr(obj, seg)))
+
+            parent_pk = pk_fmt(parent_pk_segments, parent_root.object_class)
+
+            parent_sk_segments: list[str] = []
+            for level in parent_chain:
+                for seg in level.sk:
+                    if seg == Meta.OBJECT_CLASS:
+                        parent_sk_segments.append(level.object_class)
+                    elif isinstance(seg, str):
+                        parent_sk_segments.append(str(getattr(obj, seg)))
+
+            parent_sk = sk_fmt(parent_sk_segments, parent_root.object_class)
+
+            try:
+                self._client.transact_write_items(
+                    TransactItems=[
+                        {
+                            "ConditionCheck": {
+                                "TableName": root_binding.table,
+                                "Key": {
+                                    "pk": {"S": parent_pk},
+                                    "sk": {"S": parent_sk},
+                                },
+                                "ConditionExpression": "attribute_exists(pk)",
+                            }
+                        },
+                        {
+                            "Put": {
+                                "TableName": root_binding.table,
+                                "Item": serialized_item,
+                            }
+                        },
+                    ]
+                )
+            except ClientError as exc:
+                code = exc.response["Error"]["Code"]
+                if code == "TransactionCanceledException":
+                    reasons = exc.response.get("CancellationReasons", [])
+                    # First item is the ConditionCheck on the parent.
+                    if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+                        raise ParentNotFoundError(
+                            f"Parent {binding.parent.__name__!r} not found "
+                            f"(pk={parent_pk!r}, sk={parent_sk!r})."
+                        ) from exc
+                    raise TransactionFailedError(
+                        f"TransactWriteItems failed: {exc}"
+                    ) from exc
+                raise
+        else:
+            self._client.put_item(
+                TableName=root_binding.table,
+                Item=serialized_item,
+            )
 
     def create(self, obj: BaseModel) -> None:
         """Put with `attribute_not_exists(PK)` — fails if the item already exists.

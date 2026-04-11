@@ -226,7 +226,9 @@ class BoundAttribute(Generic[ChildT, ParentT]):
     model: type[ChildT]
     binding: AttributeBinding[ChildT, ParentT]
 
-    def __init__(self, binding: AttributeBinding[ChildT, ParentT]) -> None: ...
+    def __init__(self, binding: AttributeBinding[ChildT, ParentT]) -> None:
+        self.binding = binding
+        self.model = binding.model
 
 
 def bind_object(
@@ -280,4 +282,14 @@ def bind_attribute(
     Semantically identical to calling `Attribute(model, parent=parent, ...)`
     except that the return value is a typed handle instead of the raw class.
     """
-    ...
+    binding: AttributeBinding[ChildT, ParentT] = AttributeBinding(
+        model=model,
+        parent=parent,
+        sk=tuple(sk),
+        object_class=object_class if object_class is not None else model.__name__,
+        entity_class=entity_class,
+        skip_parent_check=skip_parent_check,
+    )
+    target = registry if registry is not None else default_registry
+    target.register_attribute(binding)
+    return BoundAttribute(binding)

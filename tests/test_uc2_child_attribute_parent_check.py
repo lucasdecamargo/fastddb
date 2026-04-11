@@ -33,13 +33,17 @@ class TestChildAttributeParentCheck:
         - Both succeed atomically
         - Cost: 2 WCU (ConditionCheck + Put)
         """
-        # TODO: Implement
-        # 1. repo.put(sample_project)
-        # 2. repo.put(sample_epic)
-        # 3. Assert no exception raised
-        # 4. Verify Epic is in table (repo.get or similar)
-        # 5. Verify Project is still present
-        pass
+        repo.put(sample_project)
+        repo.put(sample_epic)
+
+        retrieved_epic = repo.get(sample_epic)
+        assert retrieved_epic is not None
+        assert retrieved_epic.epic_id == sample_epic.epic_id
+        assert retrieved_epic.name == sample_epic.name
+
+        retrieved_project = repo.get(sample_project)
+        assert retrieved_project is not None
+        assert retrieved_project.project_id == sample_project.project_id
 
     def test_put_epic_fails_when_parent_not_exists(
         self,
@@ -57,12 +61,10 @@ class TestChildAttributeParentCheck:
         - Raises ParentNotFoundError
         - Table contains no Epic
         """
-        # TODO: Implement
-        # 1. Assert sample_epic.project_id does not exist in table
-        # 2. With pytest.raises(fastddb.ParentNotFoundError):
-        #    repo.put(sample_epic)
-        # 3. Verify table is still empty (no Epic written)
-        pass
+        with pytest.raises(fastddb.ParentNotFoundError):
+            repo.put(sample_epic)
+
+        assert repo.get(sample_epic) is None
 
     def test_put_epic_after_parent_deleted(
         self,
@@ -79,14 +81,17 @@ class TestChildAttributeParentCheck:
         - Try to put another Epic under same project_id
         - Fails with ParentNotFoundError
         """
-        # TODO: Implement
-        # 1. repo.put(sample_project)
-        # 2. repo.put(sample_epic)
-        # 3. repo.delete(sample_project)
-        # 4. Create a second_epic with same project_id
-        # 5. With pytest.raises(fastddb.ParentNotFoundError):
-        #    repo.put(second_epic)
-        pass
+        repo.put(sample_project)
+        repo.put(sample_epic)
+        repo.delete(sample_project)
+
+        second_epic = Epic(
+            epic_id="epic-backend",
+            project_id=sample_project.project_id,
+            name="Backend Rewrite",
+        )
+        with pytest.raises(fastddb.ParentNotFoundError):
+            repo.put(second_epic)
 
     def test_update_epic_requires_parent_exists(
         self,

@@ -147,25 +147,27 @@ def resolve_pk(instance: BaseModel) -> str:
         KeyLengthError: if the composed PK exceeds 2048 bytes.
         KeyCollisionError: if a value contains the delimiter character.
     """
+    from .bindings import ObjectBinding
     from .errors import (InvalidKeyTemplateError, KeyCollisionError,
-                         KeyLengthError, MissingBindingError)
+                         KeyLengthError)
     from .registry import registry
 
-    binding = registry.get_object(type(instance))
-    if binding is None:
-        raise MissingBindingError(
-            f"{type(instance).__name__!r} has no registered binding."
-        )
+    # Walk up to the root ObjectBinding — child Attributes inherit the PK template.
+    current: type[BaseModel] = type(instance)
+    while True:
+        b = registry.get(current)
+        if isinstance(b, ObjectBinding):
+            root_binding = b
+            break
+        current = b.parent  # type: ignore[union-attr]
 
-    # Resolve PK segments from the binding's PK template
+    # Resolve PK segments from the root binding's PK template using the instance fields.
     segments: list[str] = []
-    for segment in binding.pk:
+    for segment in root_binding.pk:
         if segment == Meta.OBJECT_CLASS:
-            # Meta.OBJECT_CLASS is not used in PK values per the design
-            # The formatter adds object_class as prefix
+            # OBJECT_CLASS is not a value segment in the PK; the formatter prepends it.
             continue
         elif isinstance(segment, str):
-            # It's a field name - get the value from the instance
             if not hasattr(instance, segment):
                 raise InvalidKeyTemplateError(
                     f"Field {segment!r} not found on {type(instance).__name__}."
@@ -176,7 +178,6 @@ def resolve_pk(instance: BaseModel) -> str:
                     f"Field {segment!r} is None on {type(instance).__name__}."
                 )
             str_value = str(value)
-            # Check for delimiter collision
             if "#" in str_value:
                 raise KeyCollisionError(
                     f"Field {segment!r} value contains '#': {str_value}"
@@ -185,15 +186,13 @@ def resolve_pk(instance: BaseModel) -> str:
         else:
             raise InvalidKeyTemplateError(f"Unsupported segment type: {segment!r}")
 
-    # Use the binding's formatter or fall back to default
     formatter = (
-        binding.pk_formatter
-        if binding.pk_formatter is not None
+        root_binding.pk_formatter
+        if root_binding.pk_formatter is not None
         else default_pk_formatter
     )
-    pk_value = formatter(segments, binding.object_class)
+    pk_value = formatter(segments, root_binding.object_class)
 
-    # Check length limit (DynamoDB PK limit is 2048 bytes)
     if len(pk_value.encode("utf-8")) > 2048:
         raise KeyLengthError(f"Composed PK exceeds 2048 bytes: {pk_value[:50]}...")
 
@@ -213,51 +212,49 @@ def resolve_sk(instance: BaseModel) -> str:
         KeyLengthError: if the composed SK exceeds 1024 bytes.
         KeyCollisionError: if a value contains the delimiter character.
     """
+    from .bindings import ObjectBinding
     from .errors import (InvalidKeyTemplateError, KeyCollisionError,
-                         KeyLengthError, MissingBindingError)
+                         KeyLengthError)
     from .registry import registry
 
-    binding = registry.get_object(type(instance))
-    if binding is None:
-        raise MissingBindingError(
-            f"{type(instance).__name__!r} has no registered binding."
-        )
+    # Build the full parent chain from root down to instance's type.
+    chain = registry.parent_chain(type(instance))
+    root_binding = chain[0]
+    assert isinstance(root_binding, ObjectBinding)
 
-    # Resolve SK segments from the binding's SK template
-    segments: list[str] = []
-    for segment in binding.sk:
-        if segment == Meta.OBJECT_CLASS:
-            segments.append(binding.object_class)
-        elif isinstance(segment, str):
-            # It's a field name - get the value from the instance
-            if not hasattr(instance, segment):
-                raise InvalidKeyTemplateError(
-                    f"Field {segment!r} not found on {type(instance).__name__}."
-                )
-            value = getattr(instance, segment)
-            if value is None:
-                raise InvalidKeyTemplateError(
-                    f"Field {segment!r} is None on {type(instance).__name__}."
-                )
-            str_value = str(value)
-            # Check for delimiter collision
-            if "#" in str_value:
-                raise KeyCollisionError(
-                    f"Field {segment!r} value contains '#': {str_value}"
-                )
-            segments.append(str_value)
-        else:
-            raise InvalidKeyTemplateError(f"Unsupported segment type: {segment!r}")
-
-    # Use the binding's formatter or fall back to default
     formatter = (
-        binding.sk_formatter
-        if binding.sk_formatter is not None
+        root_binding.sk_formatter
+        if root_binding.sk_formatter is not None
         else default_sk_formatter
     )
-    sk_value = formatter(segments, binding.object_class)
 
-    # Check length limit (DynamoDB SK limit is 1024 bytes)
+    # Concatenate SK segments from every level in the chain.
+    segments: list[str] = []
+    for level_binding in chain:
+        for segment in level_binding.sk:
+            if segment == Meta.OBJECT_CLASS:
+                segments.append(level_binding.object_class)
+            elif isinstance(segment, str):
+                if not hasattr(instance, segment):
+                    raise InvalidKeyTemplateError(
+                        f"Field {segment!r} not found on {type(instance).__name__}."
+                    )
+                value = getattr(instance, segment)
+                if value is None:
+                    raise InvalidKeyTemplateError(
+                        f"Field {segment!r} is None on {type(instance).__name__}."
+                    )
+                str_value = str(value)
+                if "#" in str_value:
+                    raise KeyCollisionError(
+                        f"Field {segment!r} value contains '#': {str_value}"
+                    )
+                segments.append(str_value)
+            else:
+                raise InvalidKeyTemplateError(f"Unsupported segment type: {segment!r}")
+
+    sk_value = formatter(segments, root_binding.object_class)
+
     if len(sk_value.encode("utf-8")) > 1024:
         raise KeyLengthError(f"Composed SK exceeds 1024 bytes: {sk_value[:50]}...")
 

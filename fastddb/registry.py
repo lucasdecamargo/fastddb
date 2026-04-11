@@ -91,7 +91,22 @@ class Registry:
                 unknown field.
             RegistryLockedError: if the registry has been locked.
         """
-        ...
+        from .errors import InvalidParentError
+
+        if self._locked:
+            raise RegistryLockedError(
+                f"Cannot register {binding.model.__name__!r}: registry is locked."
+            )
+        if binding.model in self._bindings:
+            raise DuplicateBindingError(
+                f"{binding.model.__name__!r} is already registered."
+            )
+        if binding.parent not in self._bindings:
+            raise InvalidParentError(
+                f"Parent {binding.parent.__name__!r} is not registered. "
+                f"Register the parent before its children."
+            )
+        self._bindings[binding.model] = binding
 
     # ------------------------------------------------------------------
     # Lookups
@@ -133,7 +148,14 @@ class Registry:
             MissingBindingError: if `model` has no binding.
             BindingError: if `model` is registered as an Object, not an Attribute.
         """
-        ...
+        from .errors import BindingError
+
+        binding = self.get(model)
+        if not isinstance(binding, AttributeBinding):
+            raise BindingError(
+                f"{model.__name__!r} is registered as an Object, not an Attribute."
+            )
+        return binding
 
     def parent_chain(self, model: type[BaseModel]) -> list[Binding]:
         """Walk the parent chain from the root Object down to `model`.
@@ -146,7 +168,16 @@ class Registry:
         Raises:
             MissingBindingError: if `model` has no binding.
         """
-        ...
+        chain: list[Binding] = []
+        current: type[BaseModel] = model
+        while True:
+            binding = self.get(current)
+            chain.append(binding)
+            if isinstance(binding, ObjectBinding):
+                break
+            current = binding.parent  # type: ignore[union-attr]
+        chain.reverse()
+        return chain
 
     def children_of(
         self,
@@ -158,11 +189,15 @@ class Registry:
         deserialise from a partition Query's results. The list is ordered
         by registration time for determinism.
         """
-        ...
+        return [
+            b
+            for b in self._bindings.values()
+            if isinstance(b, AttributeBinding) and b.parent is parent
+        ]
 
     def iter_all(self) -> Iterator[Binding]:
         """Iterate over every registered binding in registration order."""
-        ...
+        yield from self._bindings.values()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -176,12 +211,12 @@ class Registry:
         for production entry points to catch late-import registrations
         that would otherwise silently succeed.
         """
-        ...
+        self._locked = True
 
     @property
     def locked(self) -> bool:
         """Whether the registry is currently locked against mutation."""
-        ...
+        return self._locked
 
 
 registry: Registry = Registry()
