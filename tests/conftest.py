@@ -209,7 +209,8 @@ def projects_table(ddb_resource: Any) -> Any:
         BillingMode="PAY_PER_REQUEST",
     )
     table.wait_until_exists()
-    return table
+    yield table
+    table.delete()
 
 
 @pytest.fixture
@@ -235,7 +236,8 @@ def users_table(ddb_resource: Any) -> Any:
         BillingMode="PAY_PER_REQUEST",
     )
     table.wait_until_exists()
-    return table
+    yield table
+    table.delete()
 
 
 # ============================================================================

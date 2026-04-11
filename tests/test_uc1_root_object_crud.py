@@ -51,7 +51,6 @@ class TestRootObjectCRUD:
         - Returns None if not found
         - Cost: 1 RCU (GetItem)
         """
-        # TODO: Implement
         # 1. repo.put(sample_project)
         # 2. retrieved = repo.get(Project, project_id=sample_project.project_id)
         # 3. Assert retrieved is not None
@@ -60,6 +59,11 @@ class TestRootObjectCRUD:
         # 6. Assert retrieved.description == sample_project.description
         repo.put(sample_project)
         retrieved = repo.get(Project, project_id=sample_project.project_id)
+
+        assert retrieved is not None
+        assert retrieved.project_id == sample_project.project_id
+        assert retrieved.name == sample_project.name
+        assert retrieved.description == sample_project.description
 
     def test_get_nonexistent_project_returns_none(
         self,
@@ -73,11 +77,10 @@ class TestRootObjectCRUD:
         - repo.get(Project, project_id="nonexistent")
         - Returns None (not exception)
         """
-        # TODO: Implement
         # 1. Assert table is empty (don't put anything)
         # 2. result = repo.get(Project, project_id="nonexistent")
         # 3. Assert result is None
-        pass
+        assert repo.get(Project, project_id="nonexistent") is None
 
     def test_create_project_succeeds(
         self,
@@ -93,14 +96,15 @@ class TestRootObjectCRUD:
         - Item is now readable via get
         - Cost: 1 WCU (PutItem with condition)
         """
-        # TODO: Implement
-        # 1. Assert sample_project does not exist (get returns None)
-        # 2. repo.create(sample_project)
-        # 3. Assert create succeeds (no exception)
-        # 4. retrieved = repo.get(Project, project_id=sample_project.project_id)
-        # 5. Assert retrieved is not None
-        # 6. Assert retrieved matches sample_project
-        pass
+        assert repo.get(Project, project_id=sample_project.project_id) is None
+
+        repo.create(sample_project)
+
+        retrieved = repo.get(Project, project_id=sample_project.project_id)
+        assert retrieved is not None
+        assert retrieved.project_id == sample_project.project_id
+        assert retrieved.name == sample_project.name
+        assert retrieved.description == sample_project.description
 
     def test_create_project_fails_if_exists(
         self,
@@ -116,12 +120,14 @@ class TestRootObjectCRUD:
         - No partial write occurs
         - Cost: 1 WCU (PutItem with condition check that fails)
         """
-        # TODO: Implement
-        # 1. repo.create(sample_project) — first create succeeds
-        # 2. With pytest.raises(fastddb.ItemAlreadyExistsError):
-        #    repo.create(sample_project)
-        # 3. Assert first item is still in table (not overwritten)
-        pass
+        repo.create(sample_project)
+
+        with pytest.raises(fastddb.ItemAlreadyExistsError):
+            repo.create(sample_project)
+
+        retrieved = repo.get(Project, project_id=sample_project.project_id)
+        assert retrieved is not None
+        assert retrieved.project_id == sample_project.project_id
 
     def test_update_project_succeeds(
         self,
@@ -182,13 +188,9 @@ class TestRootObjectCRUD:
         - Get returns None
         - Cost: 1 WCU (DeleteItem)
         """
-        # TODO: Implement
-        # 1. repo.put(sample_project) — write initial item
-        # 2. repo.delete(sample_project)
-        # 3. Assert delete succeeds
-        # 4. retrieved = repo.get(Project, project_id=sample_project.project_id)
-        # 5. Assert retrieved is None
-        pass
+        repo.put(sample_project)
+        repo.delete(sample_project)
+        assert repo.get(Project, project_id=sample_project.project_id) is None
 
     def test_delete_project_idempotent(
         self,
@@ -203,9 +205,24 @@ class TestRootObjectCRUD:
         - repo.delete(sample_project) does not raise
         - Table remains empty
         """
-        # TODO: Implement
-        # 1. Assert sample_project does not exist
-        # 2. repo.delete(sample_project)
-        # 3. Assert no exception raised
-        # 4. Assert table is still empty
-        pass
+        assert repo.get(Project, project_id=sample_project.project_id) is None
+        repo.delete(sample_project)
+        assert repo.get(Project, project_id=sample_project.project_id) is None
+
+    def test_delete_project_by_key(
+        self,
+        repo: fastddb.Repository,
+        sample_project: Project,
+    ) -> None:
+        """
+        Delete a Project item by type + key fields, without fetching the instance.
+
+        Expected behavior:
+        - Put item first
+        - repo.delete(Project, project_id=...) removes it
+        - Get returns None
+        - Cost: 1 WCU (DeleteItem)
+        """
+        repo.put(sample_project)
+        repo.delete(Project, project_id=sample_project.project_id)
+        assert repo.get(Project, project_id=sample_project.project_id) is None

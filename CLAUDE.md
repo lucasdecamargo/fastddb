@@ -29,10 +29,6 @@ agrees to change it — downstream design decisions depend on it.
 - Managed with Poetry (`poetry.lock` present)
 - Type stubs: `boto3-stubs[essential]` (dev only — runtime code must not import stubs)
 
-## Running commands
-
-Make sure to **activate** and **use** the Python virtual environment `.venv` with `source .venv/bin/activate`.
-
 ## Code Exploration Policy
 
 Use `cymbal` CLI for code navigation — prefer it over Read, Grep, Glob, or Bash for code exploration.

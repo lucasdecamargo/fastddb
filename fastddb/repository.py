@@ -391,7 +391,35 @@ class Repository:
 
         Cost: 1 `PutItem` or 1 `TransactWriteItems` of 2 items.
         """
-        ...
+        from botocore.exceptions import ClientError
+
+        from .errors import ItemAlreadyExistsError
+        from .keys import resolve_pk, resolve_sk
+        from .serializer import serialize
+
+        binding = self._registry.get_object(type(obj))
+
+        pk_value = resolve_pk(obj)
+        sk_value = resolve_sk(obj)
+
+        item_dict = obj.model_dump(mode="json")
+        item_dict["pk"] = pk_value
+        item_dict["sk"] = sk_value
+
+        serialized_item = serialize(item_dict)
+
+        try:
+            self._client.put_item(
+                TableName=binding.table,
+                Item=serialized_item,
+                ConditionExpression="attribute_not_exists(pk)",
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise ItemAlreadyExistsError(
+                    f"Item already exists: {pk_value}"
+                ) from exc
+            raise
 
     def update(
         self,
@@ -420,8 +448,26 @@ class Repository:
         """
         ...
 
-    def delete(self, obj: BaseModel) -> None:
-        """Delete the item identified by `obj`'s composed key.
+    @overload
+    def delete(self, model: type[M], /, **keys: Any) -> None: ...
+
+    @overload
+    def delete(self, instance: BaseModel, /) -> None: ...
+
+    def delete(self, model_or_instance, /, **keys) -> None:  # type: ignore[no-untyped-def]
+        """Delete the item identified by the composed key.
+
+        Two calling conventions:
+
+        1. **By class + key fields** — supply the key-contributing field
+           values as keyword arguments; no instance fetch required:
+
+               repo.delete(Project, project_id="proj-1")
+
+        2. **By instance** — pass an existing instance; the composed key
+           is taken from its current field values:
+
+               repo.delete(project)
 
         Idempotent: deleting a non-existent item is a success, by
         contract. Does NOT cascade to child Attributes — orphaned
@@ -430,7 +476,25 @@ class Repository:
 
         Cost: 1 `DeleteItem`.
         """
-        ...
+        from .keys import resolve_pk, resolve_pk_from_keys, resolve_sk, resolve_sk_prefix
+        from .serializer import serialize
+
+        if isinstance(model_or_instance, type):
+            model = model_or_instance
+            pk_value = resolve_pk_from_keys(model, **keys)
+            sk_value = resolve_sk_prefix(model, **keys)
+        else:
+            instance = model_or_instance
+            model = type(instance)
+            pk_value = resolve_pk(instance)
+            sk_value = resolve_sk(instance)
+
+        binding = self._registry.get_object(model)
+
+        self._client.delete_item(
+            TableName=binding.table,
+            Key=serialize({"pk": pk_value, "sk": sk_value}),
+        )
 
     # ------------------------------------------------------------------
     # Cascade delete
