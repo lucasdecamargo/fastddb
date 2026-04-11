@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field
 import fastddb
 from fastddb.meta import Meta
 
-
 # ============================================================================
 # Pydantic Domain Models for Project Management
 # ============================================================================
@@ -142,7 +141,7 @@ def dynamodb_endpoint_url() -> str:
     return "http://localhost:8000"
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def ddb_resource(dynamodb_endpoint_url: str) -> Any:
     """
     Boto3 DynamoDB resource pointing to local instance.
@@ -150,7 +149,11 @@ def ddb_resource(dynamodb_endpoint_url: str) -> Any:
     Yields the resource, then cleans up all tables after test.
     """
     resource = boto3.resource(
-        "dynamodb", endpoint_url=dynamodb_endpoint_url, region_name="us-east-1"
+        "dynamodb",
+        endpoint_url=dynamodb_endpoint_url,
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
     )
 
     yield resource
@@ -171,6 +174,8 @@ def ddb_client(ddb_resource: Any) -> Any:
         "dynamodb",
         endpoint_url="http://localhost:8000",
         region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
     )
 
 
@@ -288,7 +293,9 @@ def sample_epic(sample_project: Project) -> Epic:
 
 
 @pytest.fixture
-def sample_issue(sample_project: Project, sample_epic: Epic, sample_user: User) -> Issue:
+def sample_issue(
+    sample_project: Project, sample_epic: Epic, sample_user: User
+) -> Issue:
     """A sample Issue under the sample Epic."""
     return Issue(
         issue_id="issue-123",

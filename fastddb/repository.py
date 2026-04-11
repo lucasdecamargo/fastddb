@@ -91,7 +91,18 @@ class Repository:
         ddb_client: DynamoDBClient,
         *,
         registry: Registry | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Initialize the Repository with a DynamoDB client and optional registry.
+
+        Args:
+            ddb_client: A boto3 DynamoDB low-level client (not a resource).
+            registry: Optional binding registry. Defaults to the module-level
+                `fastddb.registry` singleton.
+        """
+        self._client = ddb_client
+        from .registry import registry as default_registry
+
+        self._registry = registry if registry is not None else default_registry
 
     # ------------------------------------------------------------------
     # Single-item reads
@@ -125,7 +136,42 @@ class Repository:
 
         Cost: 1 `GetItem`.
         """
-        ...
+        from boto3.dynamodb.types import TypeDeserializer as _BotoDeserializer
+
+        from .keys import (resolve_pk, resolve_pk_from_keys, resolve_sk,
+                           resolve_sk_prefix)
+
+        if isinstance(model_or_instance, type):
+            # Called as: repo.get(Model, field=value, ...)
+            model = model_or_instance
+            pk_value = resolve_pk_from_keys(model, **keys)
+            sk_value = resolve_sk_prefix(model, **keys)
+        else:
+            # Called as: repo.get(instance)
+            instance = model_or_instance
+            model = type(instance)
+            pk_value = resolve_pk(instance)
+            sk_value = resolve_sk(instance)
+
+        binding = self._registry.get_object(model)
+
+        response = self._client.get_item(
+            TableName=binding.table,
+            Key={
+                "pk": {"S": pk_value},
+                "sk": {"S": sk_value},
+            },
+        )
+
+        item = response.get("Item")
+        if item is None:
+            return None
+
+        _deser = _BotoDeserializer()
+        python_dict = {k: _deser.deserialize(v) for k, v in item.items()}
+        python_dict.pop("pk", None)
+        python_dict.pop("sk", None)
+        return model.model_validate(python_dict)
 
     # ------------------------------------------------------------------
     # Aggregate / partition read
@@ -304,7 +350,31 @@ class Repository:
             TransactionFailedError: if the upgraded transaction fails
                 for another reason.
         """
-        ...
+        from .keys import resolve_pk, resolve_sk
+        from .serializer import serialize
+
+        # Get the binding for the object's class
+        binding = self._registry.get_object(type(obj))
+
+        # Resolve PK and SK
+        pk_value = resolve_pk(obj)
+        sk_value = resolve_sk(obj)
+
+        # Serialize the object to a dict
+        item_dict = obj.model_dump(mode="json")
+
+        # Add PK and SK to the item
+        item_dict["pk"] = pk_value
+        item_dict["sk"] = sk_value
+
+        # Serialize to DynamoDB format
+        serialized_item = serialize(item_dict)
+
+        # Put the item
+        self._client.put_item(
+            TableName=binding.table,
+            Item=serialized_item,
+        )
 
     def create(self, obj: BaseModel) -> None:
         """Put with `attribute_not_exists(PK)` — fails if the item already exists.

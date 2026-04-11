@@ -33,6 +33,7 @@ from pydantic import BaseModel
 
 from ._types import M
 from .bindings import AttributeBinding, Binding, ObjectBinding
+from .errors import DuplicateBindingError, MissingBindingError, RegistryLockedError
 
 
 class Registry:
@@ -45,6 +46,14 @@ class Registry:
     binding sets).
     """
 
+    def __init__(self) -> None:
+        # Insertion-order-preserving map from Pydantic class to its binding.
+        # Python dicts preserve insertion order, which is what `iter_all`
+        # and `children_of` rely on for deterministic registration-order
+        # traversal.
+        self._bindings: dict[type[BaseModel], Binding] = {}
+        self._locked: bool = False
+
     def register_object(self, binding: ObjectBinding[M]) -> None:
         """Insert an `ObjectBinding` into the registry.
 
@@ -54,7 +63,15 @@ class Registry:
                 unknown field or uses an unsupported type.
             RegistryLockedError: if the registry has been locked.
         """
-        ...
+        if self._locked:
+            raise RegistryLockedError(
+                f"Cannot register {binding.model.__name__!r}: registry is locked."
+            )
+        if binding.model in self._bindings:
+            raise DuplicateBindingError(
+                f"{binding.model.__name__!r} is already registered."
+            )
+        self._bindings[binding.model] = binding
 
     def register_attribute(
         self,
@@ -86,7 +103,9 @@ class Registry:
         Raises:
             MissingBindingError: if `model` has no binding.
         """
-        ...
+        if model not in self._bindings:
+            raise MissingBindingError(f"{model.__name__!r} has no registered binding.")
+        return self._bindings[model]
 
     def get_object(self, model: type[M]) -> ObjectBinding[M]:
         """Return an `ObjectBinding` for `model`, narrowed by type.
@@ -95,7 +114,14 @@ class Registry:
             MissingBindingError: if `model` has no binding.
             BindingError: if `model` is registered as an Attribute, not an Object.
         """
-        ...
+        from .errors import BindingError
+
+        binding = self.get(model)
+        if not isinstance(binding, ObjectBinding):
+            raise BindingError(
+                f"{model.__name__!r} is registered as an Attribute, not an Object."
+            )
+        return binding
 
     def get_attribute(
         self,
@@ -158,7 +184,7 @@ class Registry:
         ...
 
 
-registry: Registry
+registry: Registry = Registry()
 """Module-level default registry, used by the public decorator API.
 
 Applications that need isolation (tests, multi-tenant services) should

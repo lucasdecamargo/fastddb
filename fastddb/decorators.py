@@ -50,7 +50,7 @@ from ._types import ChildT, M, ParentT
 from .bindings import AttributeBinding, GSIBinding, ObjectBinding
 from .keys import KeyFormatter
 from .meta import KeySegment
-from .registry import Registry
+from .registry import Registry, registry as default_registry
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +208,9 @@ class BoundObject(Generic[M]):
     model: type[M]
     binding: ObjectBinding[M]
 
-    def __init__(self, binding: ObjectBinding[M]) -> None: ...
+    def __init__(self, binding: ObjectBinding[M]) -> None:
+        self.binding = binding
+        self.model = binding.model
 
 
 class BoundAttribute(Generic[ChildT, ParentT]):
@@ -247,7 +249,19 @@ def bind_object(
     when you prefer a separately named symbol (e.g.
     ``DdbDog = bind_object(Dog, ...)``) over the implicit registry lookup.
     """
-    ...
+    binding: ObjectBinding[M] = ObjectBinding(
+        model=model,
+        table=table,
+        pk=tuple(pk),
+        sk=tuple(sk),
+        object_class=object_class if object_class is not None else model.__name__,
+        gsi=dict(gsi) if gsi is not None else {},
+        pk_formatter=pk_formatter,
+        sk_formatter=sk_formatter,
+    )
+    target = registry if registry is not None else default_registry
+    target.register_object(binding)
+    return BoundObject(binding)
 
 
 def bind_attribute(

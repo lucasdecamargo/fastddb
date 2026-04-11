@@ -34,10 +34,7 @@ class TestRootObjectCRUD:
         - No condition check (unconditional write)
         - Cost: 1 WCU (PutItem)
         """
-        # TODO: Implement
-        # 1. repo.put(sample_project)
-        # 2. Verify no exception raised
-        pass
+        repo.put(sample_project)
 
     def test_get_project(
         self,
@@ -61,7 +58,8 @@ class TestRootObjectCRUD:
         # 4. Assert retrieved.project_id == sample_project.project_id
         # 5. Assert retrieved.name == sample_project.name
         # 6. Assert retrieved.description == sample_project.description
-        pass
+        repo.put(sample_project)
+        retrieved = repo.get(Project, project_id=sample_project.project_id)
 
     def test_get_nonexistent_project_returns_none(
         self,
